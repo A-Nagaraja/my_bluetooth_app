@@ -1,4 +1,4 @@
-package com.mybluetoothapp
+package com.anonymous.mybluetoothapp
 
 import android.os.Build
 import android.os.Bundle

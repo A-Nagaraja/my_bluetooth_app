@@ -1,164 +1,283 @@
-import { StatusBar } from "expo-status-bar";
-import React, { useEffect, useState } from "react";
-
+import React, { useEffect, useState, useRef } from "react";
 import {
-  StyleSheet,
-  Text,
   View,
-  PermissionsAndroid,
-  TouchableOpacity,
+  Text,
+  StyleSheet,
   FlatList,
-  NativeEventEmitter,
-  NativeModules,
+  TouchableOpacity,
+  Button,
+  PermissionsAndroid,
+  Platform,
+  TextInput,
+  ScrollView,
+  Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import BluetoothClassic from "react-native-bluetooth-classic";
+import RNBluetoothClassic from "react-native-bluetooth-classic";
 
 export default function App() {
   const [devices, setDevices] = useState([]);
   const [connectedDevice, setConnectedDevice] = useState(null);
-  const [receivedData, setReceivedData] = useState([]);
-  const [status, setStatus] = useState("Press to get paired devices.");
-  const [isBluetoothOn, setIsBluetoothOn] = useState(false);
-
-  const BluetoothEvent = new NativeEventEmitter(NativeModules.BluetoothClassic);
+  const [logs, setLogs] = useState([]);
+  const [outgoing, setOutgoing] = useState("");
+  const dataSubscriptionRef = useRef(null);
 
   useEffect(() => {
-    requestPermissions();
-    checkBluetoothStateAndRequestEnablement();
-    // Listen for data from the connected Bluetooth device
-    const subscription = BluetoothEvent.addListener("dataReceived", (event) => {
-      console.log("Data received:", event);
-      setReceivedData((prev) => [...prev, event.data]);
-    });
+    (async () => {
+      try {
+        await requestPermissions();
+        await ensureBluetoothEnabled();
+        await loadPairedDevices();
+      } catch (err) {
+        console.warn("Init error", err);
+      }
+    })();
 
+    // cleanup on unmount
     return () => {
-      subscription.remove();
+      cleanupSubscription();
+      if (connectedDevice && connectedDevice.isConnected) {
+        connectedDevice.disconnect().catch(() => {});
+      }
     };
   }, []);
 
-  const requestPermissions = async () => {
-    try {
-      // Android specific permissions
-      const granted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-        {
-          title: "Location Permission",
-          message: "Bluetooth classic requires location access.",
-          buttonNeutral: "Ask Me Later",
-          buttonNegative: "Cancel",
-          buttonPositive: "OK",
-        }
-      );
-      if (granted === PermissionsAndroid.RESULTS.GRANTED) {
-        console.log("Location permission granted");
-      } else {
-        console.log("Location permission denied");
-      }
-    } catch (err) {
-      console.warn(err);
-    }
-  };
+  async function requestPermissions() {
+    if (Platform.OS !== "android") return;
 
-  const checkBluetoothStateAndRequestEnablement = async () => {
+    // Android 12+ needs BLUETOOTH_SCAN / BLUETOOTH_CONNECT
+    const toRequest = [PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION];
+
+    if (Platform.Version >= 31) {
+      // use string names for safety
+      toRequest.push("android.permission.BLUETOOTH_SCAN");
+      toRequest.push("android.permission.BLUETOOTH_CONNECT");
+    }
+
     try {
-      const isEnabled = await BluetoothClassic.isBluetoothEnabled();
-      setIsBluetoothOn(isEnabled);
-      if (!isEnabled) {
+      const results = await PermissionsAndroid.requestMultiple(toRequest);
+      // you can check the results here if needed
+    } catch (err) {
+      console.warn("Permission request failed", err);
+    }
+  }
+  async function ensureBluetoothEnabled() {
+    const enabled = await RNBluetoothClassic.isBluetoothEnabled();
+    if (!enabled) {
+      // This will show the system Bluetooth enable dialog
+      await RNBluetoothClassic.requestBluetoothEnabled();
+    }
+  }
+
+  async function loadPairedDevices() {
+    console.log("loadPairedDevices");
+
+    try {
+      const bonded = await RNBluetoothClassic.getBondedDevices();
+      console.log("bonded", bonded);
+
+      setDevices(bonded || []);
+    } catch (err) {
+      console.warn("Failed to get bonded devices", err);
+      setDevices([]);
+    }
+  }
+
+  async function connectToDevice(device) {
+    try {
+      // device is a BluetoothDevice object returned by getBondedDevices()
+      const connected = await device.connect();
+      if (connected) {
+        setConnectedDevice(device);
+        appendLog(`Connected to ${device.name || device.id}`);
+
+        // subscribe to incoming data
+        const subscription = device.onDataReceived((event) => {
+          // event.data is the incoming string/bytes depending on device
+          appendLog(`IN: ${event.data}`);
+        });
+
+        dataSubscriptionRef.current = subscription;
+      } else {
         Alert.alert(
-          "Bluetooth is off",
-          "Please turn on Bluetooth to connect to devices.",
-          [
-            {
-              text: "Open Settings",
-              onPress: () => {
-                if (Platform.OS === "android") {
-                  BluetoothClassic.openBluetoothSettings();
-                } else {
-                  // iOS requires manual action by the user
-                  // You can provide a link to the settings app on iOS if needed
-                }
-              },
-            },
-            {
-              text: "Cancel",
-              onPress: () => console.log("Cancel Pressed"),
-              style: "cancel",
-            },
-          ]
+          "Connection failed",
+          `Could not connect to ${device.name || device.id}`
         );
       }
-    } catch (error) {
-      console.error("Error checking Bluetooth state:", error);
-      setIsBluetoothOn(false);
+    } catch (err) {
+      console.error("connectToDevice error", err);
+      Alert.alert("Connection error", String(err));
     }
-  };
+  }
 
-  const getBondedDevices = async () => {
+  function cleanupSubscription() {
     try {
-      if (!isBluetoothOn) {
-        setStatus("Bluetooth is off. Please turn it on first.");
-        return;
+      if (
+        dataSubscriptionRef.current &&
+        typeof dataSubscriptionRef.current.remove === "function"
+      ) {
+        dataSubscriptionRef.current.remove();
+        dataSubscriptionRef.current = null;
       }
-      const bondedDevices = await BluetoothClassic.getBondedDevices();
-      setDevices(bondedDevices);
-      setStatus(`Found ${bondedDevices.length} paired devices.`);
-    } catch (error) {
-      setStatus(`Error getting devices: ${error.message}`);
+    } catch (err) {
+      // ignore
     }
-  };
+  }
 
-  const connectToDevice = async (device) => {
+  async function disconnect() {
     try {
-      if (!isBluetoothOn) {
-        setStatus("Bluetooth is off. Please turn it on first.");
-        return;
+      cleanupSubscription();
+      if (connectedDevice) {
+        await connectedDevice.disconnect();
+        appendLog(
+          `Disconnected from ${connectedDevice.name || connectedDevice.id}`
+        );
+        setConnectedDevice(null);
       }
-      const connection = await BluetoothClassic.connect(device.address);
-      setConnectedDevice(connection);
-      setStatus(`Connected to ${connection.name}`);
-    } catch (error) {
-      setStatus(`Failed to connect: ${error.message}`);
+    } catch (err) {
+      console.warn("Disconnect error", err);
     }
-  };
+  }
+  async function sendMessage() {
+    if (!connectedDevice) return;
+    try {
+      // write accepts a string or bytes depending on the device
+      await connectedDevice.write(outgoing + "\n");
+      appendLog(`OUT: ${outgoing}`);
+      setOutgoing("");
+    } catch (err) {
+      console.warn("Write error", err);
+      Alert.alert("Send error", String(err));
+    }
+  }
+
+  function appendLog(text) {
+    setLogs((prev) => [
+      `${new Date().toLocaleTimeString()} — ${text}`,
+      ...prev,
+    ]);
+  }
+
+  const renderDevice = ({ item }) => (
+    <View style={styles.deviceCard}>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.deviceName}>{item.name || "Unnamed"}</Text>
+        <Text style={styles.deviceId}>{item.id}</Text>
+      </View>
+      <View style={styles.deviceButtons}>
+        <TouchableOpacity
+          style={styles.connectBtn}
+          onPress={() => connectToDevice(item)}
+          disabled={connectedDevice?.id === item.id}
+        >
+          <Text style={styles.btnText}>
+            {connectedDevice?.id === item.id ? "Connected" : "Connect"}
+          </Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
 
   return (
-    <SafeAreaView style={{ flex: 1 }}>
-      <View>
-        <StatusBar style="auto" />
-        <Text>{status}</Text>
-        <TouchableOpacity onPress={getBondedDevices}>
-          <Text>Get Paired Devices</Text>
-        </TouchableOpacity>
+    <SafeAreaView style={styles.container}>
+      <View style={styles.header}>
+        <Text style={styles.title}>Bluetooth Classic Demo</Text>
+        <Button title="Refresh paired" onPress={loadPairedDevices} />
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Paired Devices</Text>
         <FlatList
           data={devices}
-          keyExtractor={(item) => item.address}
-          renderItem={({ item }) => (
-            <TouchableOpacity onPress={() => connectToDevice(item)}>
-              <Text>{item.name}</Text>
-            </TouchableOpacity>
-          )}
+          keyExtractor={(it) => it.id}
+          renderItem={renderDevice}
+          ListEmptyComponent={
+            <Text style={styles.empty}>
+              No paired devices. Pair your device in Android Settings.
+            </Text>
+          }
         />
-        {connectedDevice && (
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Connection</Text>
+        {connectedDevice ? (
           <View>
-            <Text>Connected to: {connectedDevice.name}</Text>
-            <Text>Received Data:</Text>
-            <FlatList
-              data={receivedData}
-              renderItem={({ item }) => <Text>{item}</Text>}
+            <Text style={{ fontWeight: "600" }}>
+              {connectedDevice.name || connectedDevice.id}
+            </Text>
+            <Button title="Disconnect" onPress={disconnect} />
+            <View style={{ height: 8 }} />
+            <TextInput
+              placeholder="Text to send"
+              value={outgoing}
+              onChangeText={setOutgoing}
+              style={styles.input}
             />
+            <Button title="Send" onPress={sendMessage} />
           </View>
+        ) : (
+          <Text style={styles.empty}>No device connected</Text>
         )}
+      </View>
+
+      <View style={[styles.section, { flex: 1 }]}>
+        <Text style={styles.sectionTitle}>Logs</Text>
+        <ScrollView style={styles.logBox}>
+          {logs.map((l, i) => (
+            <Text key={i} style={styles.logText}>
+              {l}
+            </Text>
+          ))}
+        </ScrollView>
       </View>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#fff",
+  container: { flex: 1, backgroundColor: "#f7f8fa", padding: 12 },
+  header: {
+    flexDirection: "row",
+    justifyContent: "space-between",
     alignItems: "center",
-    justifyContent: "center",
+    marginBottom: 8,
+  },
+  title: { fontSize: 20, fontWeight: "700" },
+  section: {
+    marginVertical: 8,
+    padding: 8,
+    backgroundColor: "#fff",
+    borderRadius: 10,
+    shadowColor: "#00000010",
+    elevation: 2,
+  },
+  sectionTitle: { fontSize: 16, fontWeight: "600", marginBottom: 8 },
+  deviceCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: "#eee",
+  },
+  deviceName: { fontSize: 15, fontWeight: "600" },
+  deviceId: { fontSize: 12, color: "#666" },
+  deviceButtons: {},
+  connectBtn: {
+    backgroundColor: "#0b84ff",
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+  },
+  btnText: { color: "#fff", fontWeight: "600" },
+  empty: { color: "#666" },
+  logBox: { maxHeight: 200 },
+  logText: { fontSize: 12, marginBottom: 6 },
+  input: {
+    borderWidth: 1,
+    borderColor: "#ddd",
+    borderRadius: 8,
+    padding: 8,
+    marginVertical: 6,
   },
 });

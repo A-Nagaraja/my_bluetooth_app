@@ -2,6 +2,22 @@
   "expo": {
     "name": "my-bluetooth-app",
     "slug": "my-bluetooth-app",
-    "version": "1.0.0"
-  }
+    "version": "1.0.0",
+    "android": {
+      "package": "com.anonymous.mybluetoothapp"
+    },
+    "ios": {
+      "bundleIdentifier": "com.anonymous.mybluetoothapp"
+    }
+  },
+  "plugins": [
+    [
+      "with-rn-bluetooth-classic",
+      {
+        "peripheralUsageDescription": "Allow myDevice to check bluetooth peripheral info",
+        "alwaysUsageDescription": "Allow myDevice to always use bluetooth info",
+        "protocols": ["com.myCompany.p1", "com.myCompany.p2"]
+      }
+    ]
+  ]
 }

@@ -1,4 +1,4 @@
-package com.mybluetoothapp
+package com.anonymous.mybluetoothapp
 
 import android.app.Application
 import android.content.res.Configuration
