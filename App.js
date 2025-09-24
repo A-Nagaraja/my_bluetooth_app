@@ -21,6 +21,7 @@ export default function App() {
   const [logs, setLogs] = useState([]);
   const [outgoing, setOutgoing] = useState("");
   const dataSubscriptionRef = useRef(null);
+  const [weight, setWeight] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -124,6 +125,15 @@ export default function App() {
     }
   }
 
+  function getWeight() {
+    if (!connectedDevice) {
+      Alert.alert("Error", "No device connected");
+      return;
+    }
+
+    console.log("Attempting to read available data...");
+  }
+
   async function disconnect() {
     try {
       cleanupSubscription();
@@ -208,13 +218,21 @@ export default function App() {
             </Text>
             <Button title="Disconnect" onPress={disconnect} />
             <View style={{ height: 8 }} />
-            <TextInput
+            {/* <TextInput
               placeholder="Text to send"
               value={outgoing}
               onChangeText={setOutgoing}
               style={styles.input}
             />
-            <Button title="Send" onPress={sendMessage} />
+            <Button title="Send" onPress={sendMessage} /> */}
+            <View style={styles.wtContainer}>
+              <Button title="Get Weight" onPress={getWeight} />
+              <View style={{ height: 8 }} />
+
+              <Text style={styles.weightText}>
+                {weight ? `Weight: ${weight}` : "No weight yet"}
+              </Text>
+            </View>
           </View>
         ) : (
           <Text style={styles.empty}>No device connected</Text>
@@ -280,4 +298,10 @@ const styles = StyleSheet.create({
     padding: 8,
     marginVertical: 6,
   },
+  wtContainer: {
+    //       // flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  weightText: { marginTop: 20, fontSize: 20, fontWeight: "bold" },
 });
