@@ -86,15 +86,20 @@ export default function App() {
 
   async function connectToDevice(device) {
     try {
-      // device is a BluetoothDevice object returned by getBondedDevices()
-      const connected = await device.connect();
+      const connected = await device.connect({
+        // specify UUID for SPP
+        UUID: "00001101-0000-1000-8000-00805F9B34FB",
+      });
+
       if (connected) {
         setConnectedDevice(device);
         appendLog(`Connected to ${device.name || device.id}`);
 
-        // subscribe to incoming data
+        // Subscribe to incoming ASCII data
         const subscription = device.onDataReceived((event) => {
-          // event.data is the incoming string/bytes depending on device
+          console.log("IN (raw):", event.data);
+          const parsed = parseWeight(event.data);
+          if (parsed) setWeight(parsed);
           appendLog(`IN: ${event.data}`);
         });
 
@@ -111,6 +116,20 @@ export default function App() {
     }
   }
 
+  function parseWeight(raw) {
+    if (!raw) return null;
+
+    // remove extra whitespace
+    const cleaned = raw.trim();
+
+    // find the first number (handles "12.34kg", "WT=12.34" etc)
+    const match = cleaned.match(/[-+]?[0-9]*\.?[0-9]+/);
+    if (match) {
+      return match[0]; // "12.34"
+    }
+    return null;
+  }
+
   function cleanupSubscription() {
     try {
       if (
@@ -125,13 +144,26 @@ export default function App() {
     }
   }
 
-  function getWeight() {
+  async function getWeight() {
     if (!connectedDevice) {
       Alert.alert("Error", "No device connected");
       return;
     }
 
-    console.log("Attempting to read available data...");
+    try {
+      // Ask scale for weight (depends on protocol; e.g. "W" or "R")
+      await connectedDevice.write("W\n", "US-ASCII");
+
+      // Read response
+      const response = await connectedDevice.read();
+      console.log("Raw response:", response);
+
+      const parsed = parseWeight(response);
+      if (parsed) setWeight(parsed);
+    } catch (err) {
+      console.warn("Read error", err);
+      Alert.alert("Read error", String(err));
+    }
   }
 
   async function disconnect() {
