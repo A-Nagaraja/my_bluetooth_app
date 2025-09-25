@@ -13,7 +13,10 @@ import {
   Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import RNBluetoothClassic from "react-native-bluetooth-classic";
+import RNBluetoothClassic, {
+  BluetoothEventType,
+  BluetoothDevice,
+} from "react-native-bluetooth-classic";
 
 export default function App() {
   const [devices, setDevices] = useState([]);
@@ -84,6 +87,17 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    if (connectedDevice) {
+      const subscription = connectedDevice.onDataReceived((event) => {
+        console.log("IN:", event.data);
+        setWeight(event.data.trim());
+      });
+
+      return () => subscription.remove();
+    }
+  }, [connectedDevice]);
+
   async function connectToDevice(device) {
     try {
       const connected = await device.connect({
@@ -92,11 +106,20 @@ export default function App() {
       });
 
       if (connected) {
+        // const readdata = await device.read();
+        // const writedata = await device.write("W\r\n", "ascii");
+        // console.log("readdata", readdata);
+        // console.log("writedata", writedata);
+
         setConnectedDevice(device);
         appendLog(`Connected to ${device.name || device.id}`);
+        const readData = await device.read();
+        console.log("readData", readData);
 
         // Subscribe to incoming ASCII data
         const subscription = device.onDataReceived((event) => {
+          console.log(event);
+          console.log(subscription);
           console.log("IN (raw):", event.data);
           const parsed = parseWeight(event.data);
           if (parsed) setWeight(parsed);
@@ -152,7 +175,8 @@ export default function App() {
 
     try {
       // Ask scale for weight (depends on protocol; e.g. "W" or "R")
-      await connectedDevice.write("W\n", "US-ASCII");
+      const writeData = await connectedDevice.write("W\r\n", "ascii");
+      console.log("writeData", writeData);
 
       // Read response
       const response = await connectedDevice.read();
@@ -165,6 +189,29 @@ export default function App() {
       Alert.alert("Read error", String(err));
     }
   }
+
+  // async function getWeight() {
+  //   if (!connectedDevice) {
+  //     Alert.alert("Error", "No device connected");
+  //     return;
+  //   }
+
+  //   try {
+  //     // 1. Ask the scale for weight (if required by protocol)
+  //     await connectedDevice.write("W\r\n", "ascii");
+
+  //     // 2. Try immediate read
+  //     const response = await connectedDevice.read();
+  //     console.log("Weight raw response:", response);
+
+  //     if (response) {
+  //       setWeight(response.trim());
+  //     }
+  //   } catch (err) {
+  //     console.warn("Read error", err);
+  //     Alert.alert("Read error", String(err));
+  //   }
+  // }
 
   async function disconnect() {
     try {
