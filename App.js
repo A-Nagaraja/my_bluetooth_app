@@ -89,20 +89,45 @@ export default function App() {
 
   useEffect(() => {
     if (connectedDevice) {
+      // Initialize data reading subscription
       const subscription = connectedDevice.onDataReceived((event) => {
-        console.log("IN:", event.data);
-        setWeight(event.data.trim());
+        console.log("=== DATA RECEIVED EVENT ===");
+        console.log("Event:", event);
+        console.log("Event data:", event.data);
+        console.log("Event timestamp:", event.timestamp);
+
+        // Parse the received data
+        const parsed = parseWeight(event.data);
+        if (parsed) {
+          setWeight(parsed);
+          appendLog(`Weight received: ${parsed}`);
+        } else {
+          appendLog(`Raw data received: ${event.data}`);
+        }
       });
 
-      return () => subscription.remove();
+      // Store subscription reference for cleanup
+      dataSubscriptionRef.current = subscription;
+
+      return () => {
+        if (subscription && typeof subscription.remove === "function") {
+          subscription.remove();
+        }
+      };
     }
   }, [connectedDevice]);
 
   async function connectToDevice(device) {
     try {
       const connected = await device.connect({
-        // specify UUID for SPP
-        UUID: "00001101-0000-1000-8000-00805F9B34FB",
+        // Connection options based on official documentation
+        CONNECTOR_TYPE: "rfcomm",
+        CONNECTION_TYPE: "delimited",
+        DELIMITER: "\n",
+        DEVICE_CHARSET: "ascii",
+        READ_SIZE: 1024,
+        READ_TIMEOUT: 0,
+        SECURE_SOCKET: true,
       });
 
       if (connected) {
@@ -113,20 +138,26 @@ export default function App() {
 
         setConnectedDevice(device);
         appendLog(`Connected to ${device.name || device.id}`);
-        const readData = await device.read();
-        console.log("readData", readData);
 
-        // Subscribe to incoming ASCII data
+        // Initialize data reading subscription following official documentation
         const subscription = device.onDataReceived((event) => {
-          console.log(event);
-          console.log(subscription);
-          console.log("IN (raw):", event.data);
+          console.log("=== CONNECTION DATA RECEIVED ===");
+          console.log("Event:", event);
+          console.log("Event data:", event.data);
+
+          // Parse the received data
           const parsed = parseWeight(event.data);
-          if (parsed) setWeight(parsed);
-          appendLog(`IN: ${event.data}`);
+          if (parsed) {
+            setWeight(parsed);
+            appendLog(`Weight received: ${parsed}`);
+          } else {
+            appendLog(`Raw data received: ${event.data}`);
+          }
         });
 
+        // Store subscription reference
         dataSubscriptionRef.current = subscription;
+        appendLog("Data subscription established successfully");
       } else {
         Alert.alert(
           "Connection failed",
@@ -174,19 +205,159 @@ export default function App() {
     }
 
     try {
-      // Ask scale for weight (depends on protocol; e.g. "W" or "R")
-      const writeData = await connectedDevice.write("W\r\n", "ascii");
-      console.log("writeData", writeData);
+      appendLog("=== GETTING WEIGHT ===");
 
-      // Read response
-      const response = await connectedDevice.read();
-      console.log("Raw response:", response);
+      // Method 1: Try to read any available data first
+      appendLog("Checking for available data...");
+      const available = await connectedDevice.available();
+      appendLog(`Available messages: ${available}`);
 
-      const parsed = parseWeight(response);
-      if (parsed) setWeight(parsed);
+      if (available > 0) {
+        const message = await connectedDevice.read();
+        console.log("=== READ MESSAGE ===");
+        console.log("Message:", message);
+        console.log("Message data:", message.data);
+
+        if (message && message.data) {
+          const parsed = parseWeight(message.data);
+          if (parsed) {
+            setWeight(parsed);
+            appendLog(`Weight from available data: ${parsed}`);
+            return;
+          } else {
+            appendLog(`Raw available data: ${message.data}`);
+          }
+        }
+      }
+
+      // Method 2: Send command and read response
+      appendLog("Sending weight request command...");
+      const writeResult = await connectedDevice.write("W\r\n", "ascii");
+      console.log("Write result:", writeResult);
+      appendLog(`Command sent successfully: ${writeResult}`);
+
+      // Wait a moment for response
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+
+      // Check for response
+      const responseAvailable = await connectedDevice.available();
+      appendLog(`Response available: ${responseAvailable} messages`);
+
+      if (responseAvailable > 0) {
+        const response = await connectedDevice.read();
+        console.log("=== RESPONSE MESSAGE ===");
+        console.log("Response:", response);
+        console.log("Response data:", response.data);
+
+        if (response && response.data) {
+          const parsed = parseWeight(response.data);
+          if (parsed) {
+            setWeight(parsed);
+            appendLog(`Weight from command response: ${parsed}`);
+          } else {
+            appendLog(`Raw response data: ${response.data}`);
+          }
+        } else {
+          appendLog("No response data received");
+        }
+      } else {
+        appendLog("No response available after command");
+      }
     } catch (err) {
-      console.warn("Read error", err);
+      console.error("Get weight error:", err);
+      appendLog(`Get weight error: ${err.message}`);
       Alert.alert("Read error", String(err));
+    }
+  }
+
+  // Test proper event handling following official documentation
+  async function testProperEventHandling() {
+    if (!connectedDevice) {
+      Alert.alert("Error", "No device connected");
+      return;
+    }
+
+    try {
+      appendLog("=== TESTING PROPER EVENT HANDLING ===");
+      appendLog(
+        "Following official react-native-bluetooth-classic documentation"
+      );
+
+      // Test 1: Check connection status
+      const isConnected = await connectedDevice.isConnected();
+      appendLog(`Device connected: ${isConnected}`);
+
+      // Test 2: Check available data
+      const available = await connectedDevice.available();
+      appendLog(`Available messages: ${available}`);
+
+      // Test 3: Try to read any existing data
+      if (available > 0) {
+        appendLog("Reading existing data...");
+        const message = await connectedDevice.read();
+        console.log("=== EXISTING MESSAGE ===");
+        console.log("Message object:", message);
+        console.log("Message data:", message.data);
+        console.log("Message timestamp:", message.timestamp);
+
+        if (message && message.data) {
+          appendLog(`Existing data: ${message.data}`);
+          const parsed = parseWeight(message.data);
+          if (parsed) {
+            setWeight(parsed);
+            appendLog(`Parsed weight: ${parsed}`);
+          }
+        }
+      } else {
+        appendLog("No existing data available");
+      }
+
+      // Test 4: Send a test command
+      appendLog("Sending test command...");
+      const writeResult = await connectedDevice.write("W\r\n", "ascii");
+      appendLog(`Write result: ${writeResult}`);
+
+      // Test 5: Wait and check for response
+      appendLog("Waiting for response...");
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+
+      const responseAvailable = await connectedDevice.available();
+      appendLog(`Response available: ${responseAvailable} messages`);
+
+      if (responseAvailable > 0) {
+        const response = await connectedDevice.read();
+        console.log("=== RESPONSE MESSAGE ===");
+        console.log("Response object:", response);
+        console.log("Response data:", response.data);
+        console.log("Response timestamp:", response.timestamp);
+
+        if (response && response.data) {
+          appendLog(`Response data: ${response.data}`);
+          const parsed = parseWeight(response.data);
+          if (parsed) {
+            setWeight(parsed);
+            appendLog(`Parsed weight: ${parsed}`);
+          }
+        }
+      } else {
+        appendLog("No response received");
+      }
+
+      // Test 6: Test event subscription
+      appendLog("Testing event subscription...");
+      if (dataSubscriptionRef.current) {
+        appendLog("✓ Event subscription is active");
+        appendLog(
+          "The onDataReceived listener should automatically capture any incoming data"
+        );
+      } else {
+        appendLog("✗ No event subscription found");
+      }
+
+      appendLog("=== EVENT HANDLING TEST COMPLETED ===");
+    } catch (err) {
+      console.error("Event handling test error:", err);
+      appendLog(`Event handling test failed: ${err.message}`);
     }
   }
 
@@ -306,6 +477,11 @@ export default function App() {
             <Button title="Send" onPress={sendMessage} /> */}
             <View style={styles.wtContainer}>
               <Button title="Get Weight" onPress={getWeight} />
+              <View style={{ height: 8 }} />
+              <Button
+                title="Test Proper Event Handling"
+                onPress={testProperEventHandling}
+              />
               <View style={{ height: 8 }} />
 
               <Text style={styles.weightText}>
